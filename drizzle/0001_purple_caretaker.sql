@@ -1,0 +1,1 @@
+CREATE INDEX `idx_loops_updated_at` ON `loops` (`updated_at`);
