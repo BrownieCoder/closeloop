@@ -1,12 +1,12 @@
-## 变更说明
+## What changed
 
-请说明用户可见的变化，以及它为什么属于 CloseLoop 的聚焦范围。
+Describe the user-visible change and why it belongs within CloseLoop's focused scope.
 
-## 验证
+## Verification
 
 - [ ] `npm test`
 - [ ] `npm run typecheck`
 - [ ] `npm run lint`
 - [ ] `npm run build`
-- [ ] 示例、截图、fixture 和日志只包含虚构数据
-- [ ] 未包含 `.env`、数据库文件、凭据或部署标识
+- [ ] Examples, screenshots, fixtures, and logs contain fictional data only
+- [ ] No `.env` files, databases, credentials, or deployment identifiers are included

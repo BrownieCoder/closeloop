@@ -4,7 +4,12 @@ import test from 'node:test';
 import {
   dayAfterLocalDateKey,
   evaluateReopen,
+  formatDateTime,
   formatLocalDate,
+  getImpactHints,
+  getImpactLabels,
+  getReopenValidationErrorCode,
+  getStatusLabels,
   isReviewDue,
   isValidLocalDateKey,
   localDateKey,
@@ -56,13 +61,36 @@ void test('ambiguous medium-impact cases reopen without pretending to understand
 void test('reopen reflection rejects blank required answers', () => {
   assert.match(
     validateReopenAnswers({ ...lowRiskAnswers, newInformation: '   ' }) ?? '',
-    /实质性变化/,
+    /materially changed/,
   );
   assert.match(
     validateReopenAnswers({ ...lowRiskAnswers, newDecision: '\n' }) ?? '',
-    /具体决定/,
+    /specific decision/,
+  );
+  assert.match(
+    validateReopenAnswers(
+      { ...lowRiskAnswers, newInformation: '   ' },
+      'zh-CN',
+    ) ?? '',
+    /实质性变化/,
+  );
+  assert.equal(
+    getReopenValidationErrorCode({
+      ...lowRiskAnswers,
+      newDecision: '',
+    }),
+    'REOPEN_NEW_DECISION_REQUIRED',
   );
   assert.equal(validateReopenAnswers(lowRiskAnswers), null);
+});
+
+void test('domain labels default to English and support Simplified Chinese', () => {
+  assert.equal(getStatusLabels().inbox, 'Inbox');
+  assert.equal(getStatusLabels('zh-CN').closed, '已关闭');
+  assert.equal(getImpactLabels().high, 'High impact');
+  assert.equal(getImpactLabels('zh-CN').low, '低影响');
+  assert.match(getImpactHints().medium, /30 minutes/);
+  assert.match(getImpactHints('zh-CN').medium, /30分钟/);
 });
 
 void test('local date comparison handles past, present and future without UTC parsing', () => {
@@ -76,7 +104,12 @@ void test('local tomorrow crosses month and year boundaries', () => {
   const date = new Date(2026, 11, 31, 12, 0, 0);
   assert.equal(localDateKey(date), '2026-12-31');
   assert.equal(tomorrowDateKey(date), '2027-01-01');
-  assert.match(formatLocalDate('2027-01-01'), /2027/);
+  assert.equal(formatLocalDate('2027-01-01'), 'January 1, 2027');
+  assert.equal(formatLocalDate('2027-01-01', 'zh-CN'), '2027年1月1日');
+  assert.equal(formatLocalDate(null), 'Not set');
+  assert.equal(formatLocalDate(null, 'zh-CN'), '未设置');
+  assert.equal(formatDateTime(null), 'Not recorded');
+  assert.equal(formatDateTime(null, 'zh-CN'), '未记录');
   assert.equal(dayAfterLocalDateKey('2026-12-31'), '2027-01-01');
 });
 

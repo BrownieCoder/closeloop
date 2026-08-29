@@ -1,3 +1,10 @@
+import {
+  defaultLocale,
+  translate,
+  type Locale,
+  type MessageKey,
+} from './i18n/index.ts';
+
 export type LoopStatus = 'inbox' | 'now' | 'later' | 'waiting' | 'closed';
 export type Impact = 'high' | 'medium' | 'low';
 export type ReopenRecommendation = 'keepClosed' | 'reopen';
@@ -55,25 +62,65 @@ export interface LoopItem {
   closureHistory: ClosureHistoryEntry[];
 }
 
-export const statusLabels: Record<LoopStatus, string> = {
-  inbox: '收件箱',
-  now: '现在',
-  later: '以后',
-  waiting: '等待',
-  closed: '已关闭',
+export type { Locale } from './i18n/index.ts';
+
+export const statusLabelKeys: Record<LoopStatus, MessageKey> = {
+  inbox: 'status.inbox',
+  now: 'status.now',
+  later: 'status.later',
+  waiting: 'status.waiting',
+  closed: 'status.closed',
 };
 
-export const impactLabels: Record<Impact, string> = {
-  high: '高影响',
-  medium: '中影响',
-  low: '低影响',
+export const impactLabelKeys: Record<Impact, MessageKey> = {
+  high: 'impact.high',
+  medium: 'impact.medium',
+  low: 'impact.low',
 };
 
-export const impactHints: Record<Impact, string> = {
-  high: '值得深入分析',
-  medium: '建议限制在约30分钟内决定',
-  low: '建议5–10分钟内决定，接受足够好的答案',
+export const impactHintKeys: Record<Impact, MessageKey> = {
+  high: 'impactHint.high',
+  medium: 'impactHint.medium',
+  low: 'impactHint.low',
 };
+
+export function getStatusLabels(
+  locale: Locale = defaultLocale,
+): Record<LoopStatus, string> {
+  return {
+    inbox: translate(locale, statusLabelKeys.inbox),
+    now: translate(locale, statusLabelKeys.now),
+    later: translate(locale, statusLabelKeys.later),
+    waiting: translate(locale, statusLabelKeys.waiting),
+    closed: translate(locale, statusLabelKeys.closed),
+  };
+}
+
+export function getImpactLabels(
+  locale: Locale = defaultLocale,
+): Record<Impact, string> {
+  return {
+    high: translate(locale, impactLabelKeys.high),
+    medium: translate(locale, impactLabelKeys.medium),
+    low: translate(locale, impactLabelKeys.low),
+  };
+}
+
+export function getImpactHints(
+  locale: Locale = defaultLocale,
+): Record<Impact, string> {
+  return {
+    high: translate(locale, impactHintKeys.high),
+    medium: translate(locale, impactHintKeys.medium),
+    low: translate(locale, impactHintKeys.low),
+  };
+}
+
+// Compatibility exports for callers that have not adopted LocaleProvider yet.
+// New UI code should use the locale-aware getters above.
+export const statusLabels: Record<LoopStatus, string> = getStatusLabels();
+export const impactLabels: Record<Impact, string> = getImpactLabels();
+export const impactHints: Record<Impact, string> = getImpactHints();
 
 export function evaluateReopen(
   impact: Impact | null,
@@ -113,7 +160,11 @@ export function tomorrowDateKey(date = new Date()): string {
 export function isValidLocalDateKey(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const date = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  );
   return localDateKey(date) === value;
 }
 
@@ -125,39 +176,92 @@ export function dayAfterLocalDateKey(value: string): string | null {
   return localDateKey(date);
 }
 
-export function isReviewDue(date: string | null, today = localDateKey()): boolean {
+export function isReviewDue(
+  date: string | null,
+  today = localDateKey(),
+): boolean {
   return Boolean(date && isValidLocalDateKey(date) && date <= today);
 }
 
-export function formatLocalDate(date: string | null): string {
-  if (!date) return '未设置';
+export function formatLocalDate(
+  date: string | null,
+  locale: Locale = defaultLocale,
+): string {
+  if (!date) return translate(locale, 'date.notSet');
   if (!isValidLocalDateKey(date)) return date;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!match) return date;
-  const value = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Intl.DateTimeFormat('zh-CN', {
+  const value = new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  );
+  return new Intl.DateTimeFormat(locale, {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
   }).format(value);
 }
 
-export function formatDateTime(value: string | null): string {
-  if (!value) return '未记录';
+export function formatDateTime(
+  value: string | null,
+  locale: Locale = defaultLocale,
+): string {
+  if (!value) return translate(locale, 'date.notRecorded');
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
+  return new Intl.DateTimeFormat(locale, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   }).format(date);
 }
 
-export function validateReopenAnswers(answers: ReopenAnswers): string | null {
-  if (!answers.newInformation.trim()) return '请写下发生了什么实质性变化。';
-  if (!answers.isNewInformation) return '请选择这是否真的是新信息。';
-  if (!answers.lossIfClosed) return '请选择继续关闭可能造成的影响。';
-  if (!answers.reversibility) return '请选择原来的决定是否容易修改。';
-  if (!answers.newDecision.trim()) return '请写下重新打开后要做的具体决定。';
+export const reopenValidationErrorCodes = [
+  'REOPEN_NEW_INFORMATION_REQUIRED',
+  'REOPEN_IS_NEW_INFORMATION_REQUIRED',
+  'REOPEN_LOSS_IF_CLOSED_REQUIRED',
+  'REOPEN_REVERSIBILITY_REQUIRED',
+  'REOPEN_NEW_DECISION_REQUIRED',
+] as const;
+
+export type ReopenValidationErrorCode =
+  (typeof reopenValidationErrorCodes)[number];
+
+export const reopenValidationMessageKeys: Record<
+  ReopenValidationErrorCode,
+  MessageKey
+> = {
+  REOPEN_NEW_INFORMATION_REQUIRED: 'reopen.validation.newInformationRequired',
+  REOPEN_IS_NEW_INFORMATION_REQUIRED:
+    'reopen.validation.isNewInformationRequired',
+  REOPEN_LOSS_IF_CLOSED_REQUIRED: 'reopen.validation.lossIfClosedRequired',
+  REOPEN_REVERSIBILITY_REQUIRED: 'reopen.validation.reversibilityRequired',
+  REOPEN_NEW_DECISION_REQUIRED: 'reopen.validation.newDecisionRequired',
+};
+
+export function getReopenValidationErrorCode(
+  answers: ReopenAnswers,
+): ReopenValidationErrorCode | null {
+  if (!answers.newInformation.trim()) return 'REOPEN_NEW_INFORMATION_REQUIRED';
+  if (!answers.isNewInformation) return 'REOPEN_IS_NEW_INFORMATION_REQUIRED';
+  if (!answers.lossIfClosed) return 'REOPEN_LOSS_IF_CLOSED_REQUIRED';
+  if (!answers.reversibility) return 'REOPEN_REVERSIBILITY_REQUIRED';
+  if (!answers.newDecision.trim()) return 'REOPEN_NEW_DECISION_REQUIRED';
   return null;
+}
+
+export function translateReopenValidationError(
+  code: ReopenValidationErrorCode,
+  locale: Locale = defaultLocale,
+): string {
+  return translate(locale, reopenValidationMessageKeys[code]);
+}
+
+export function validateReopenAnswers(
+  answers: ReopenAnswers,
+  locale: Locale = defaultLocale,
+): string | null {
+  const code = getReopenValidationErrorCode(answers);
+  return code ? translateReopenValidationError(code, locale) : null;
 }

@@ -1,30 +1,32 @@
-# 安全策略
+# Security policy
 
-CloseLoop 可能保存带有个人敏感性的判断与思考记录。处理安全报告和部署配置时，应始终把 Loop 内容视为私密数据。
+[简体中文](./SECURITY.zh-CN.md)
 
-## 报告安全问题
+CloseLoop may contain personally sensitive decisions and reflections. Treat all loop content as private data when handling security reports or deployment configuration.
 
-请使用 GitHub 的 Private vulnerability reporting 提交安全问题。不要在公开 Issue 中包含凭据、部署标识、数据库导出、真实记录截图，或可能暴露他人数据的复现步骤。
+## Reporting a vulnerability
 
-普通问题可以公开提交，但复现内容必须使用完全虚构的数据。
+Use GitHub Private vulnerability reporting for security issues. Never put credentials, deployment identifiers, database exports, screenshots of real records, or reproduction steps that could expose another person's data in a public issue.
 
-## 部署边界
+Ordinary bugs may be reported publicly, but every reproduction must use entirely fictional data.
 
-CloseLoop 面向单用户设计，不包含应用级账号系统。任何公网部署都必须在托管层提供身份验证与访问控制。
+## Deployment boundary
 
-部署前请确认：
+CloseLoop is designed for one user and does not include an application-level account system. Every internet-facing deployment must add authentication and access control at the hosting layer.
 
-- 站点只对预期用户开放；
-- 使用独立的 D1 数据库，并遵循最小权限原则；
-- `.env`、`.dev.vars`、本地数据库和 `.openai/hosting.json` 不进入 Git；
-- 备份、恢复和删除流程已经验证；
-- 生产数据不会复制到开发环境或公开问题中；
-- 应用只通过 HTTPS 提供服务。
+Before deployment, confirm that:
 
-## 数据处理说明
+- only the intended user can access the site;
+- the deployment uses a dedicated D1 database with least-privilege access;
+- `.env`, `.dev.vars`, local databases, and `.openai/hosting.json` stay out of Git;
+- backup, restore, and deletion procedures have been tested;
+- production data is never copied into development environments or public issues;
+- the application is served only over HTTPS.
 
-- 产品记录存储在 D1。
-- 浏览器 `localStorage` 只用于保存外观偏好。
-- `/api` 响应使用 `Cache-Control: private, no-store`。
-- Service Worker 不缓存 `/api` 请求。
-- 当前项目不包含 AI 提供方、分析 SDK 或外部数据集成。
+## Data handling
+
+- Product records are stored in D1.
+- Browser `localStorage` stores device-local theme and language preferences only.
+- `/api` responses use `Cache-Control: private, no-store`.
+- The service worker never caches `/api` requests.
+- The project includes no AI provider, analytics SDK, or external data integration.

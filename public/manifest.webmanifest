@@ -1,8 +1,8 @@
 {
   "name": "CloseLoop",
   "short_name": "CloseLoop",
-  "description": "记录，判断，关闭，然后放心忘记。",
-  "lang": "zh-CN",
+  "description": "Capture, decide, close, and let go.",
+  "lang": "en",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

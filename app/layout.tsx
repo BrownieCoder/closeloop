@@ -4,7 +4,7 @@ import './globals.css';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
-const themeInitializationScript = `(function(){try{var mode=localStorage.getItem('closeloop-theme');if(mode!=='light'&&mode!=='dark'&&mode!=='system')mode='system';var resolved=mode==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):mode;var root=document.documentElement;root.classList.add(resolved);root.dataset.themeMode=mode;}catch(error){}})();`;
+const preferenceInitializationScript = `(function(){try{var root=document.documentElement;var mode=localStorage.getItem('closeloop-theme');if(mode!=='light'&&mode!=='dark'&&mode!=='system')mode='system';var resolved=mode==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):mode;root.classList.add(resolved);root.dataset.themeMode=mode;}catch(error){}})();`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
     default: 'CloseLoop',
     template: '%s · CloseLoop',
   },
-  description: '记录，判断，关闭，然后放心忘记。',
+  description: 'Capture, decide, close, and let go.',
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [
@@ -38,15 +38,15 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: 'website',
-    locale: 'zh_CN',
+    locale: 'en_US',
     title: 'CloseLoop',
-    description: '记录，判断，关闭，然后放心忘记。',
-    images: [{ url: '/og.png', width: 1731, height: 909, alt: 'CloseLoop' }],
+    description: 'Capture, decide, close, and let go.',
+    images: [{ url: '/og.png', width: 1729, height: 910, alt: 'CloseLoop' }],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'CloseLoop',
-    description: '记录，判断，关闭，然后放心忘记。',
+    description: 'Capture, decide, close, and let go.',
     images: ['/og.png'],
   },
 };
@@ -65,10 +65,10 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
         <script
-          dangerouslySetInnerHTML={{ __html: themeInitializationScript }}
+          dangerouslySetInnerHTML={{ __html: preferenceInitializationScript }}
         />
       </head>
       <body>{children}</body>

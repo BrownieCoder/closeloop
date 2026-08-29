@@ -1,5 +1,10 @@
 import { CloseLoopApp } from '@/components/close-loop-app';
+import { LocaleProvider } from '@/components/locale-provider';
 
 export default function Home() {
-  return <CloseLoopApp />;
+  return (
+    <LocaleProvider initialLocale="en">
+      <CloseLoopApp />
+    </LocaleProvider>
+  );
 }

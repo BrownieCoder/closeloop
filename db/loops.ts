@@ -3,9 +3,9 @@ import { env } from 'cloudflare:workers';
 import {
   dayAfterLocalDateKey,
   evaluateReopen,
+  getReopenValidationErrorCode,
   isValidLocalDateKey,
   tomorrowDateKey,
-  validateReopenAnswers,
   type ClosureHistoryEntry,
   type Impact,
   type LoopItem,
@@ -33,7 +33,12 @@ interface LoopRow {
   closure_history: string;
 }
 
-export class LoopDataError extends Error {}
+export class LoopDataError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = 'LoopDataError';
+  }
+}
 
 let databaseReady: Promise<void> | null = null;
 
@@ -148,31 +153,31 @@ async function seedDevelopmentData(db: D1Database) {
     nextReviewDate: string | null;
   }> = [
     {
-      title: '是否续订一个很少使用的工具',
+      title: 'Renew a tool I rarely use?',
       status: 'closed',
       impact: 'low',
-      decision: '近三个月很少使用，先取消，需要时再订阅。',
+      decision: 'Cancel it for now and subscribe again if I need it.',
       nextReviewDate: null,
     },
     {
-      title: '是否现在更换工作台灯',
+      title: 'Replace the desk lamp now?',
       status: 'closed',
       impact: 'low',
-      decision: '现有照明暂时够用，先不购买。',
+      decision: 'The current lighting is good enough, so wait before buying.',
       nextReviewDate: null,
     },
     {
-      title: '下次短途旅行计划',
+      title: 'Plan the next short trip',
       status: 'later',
       impact: 'medium',
-      decision: '日期确定后，再比较路线和住宿。',
+      decision: 'Compare routes and lodging after the dates are confirmed.',
       nextReviewDate: null,
     },
     {
-      title: '下季度学习主题',
+      title: 'Choose next quarter’s learning topic',
       status: 'later',
       impact: 'medium',
-      decision: '先完成当前课程，再决定下一项。',
+      decision: 'Finish the current course before choosing the next one.',
       nextReviewDate: null,
     },
   ];
@@ -222,7 +227,7 @@ async function findRow(id: string): Promise<LoopRow> {
     .prepare('SELECT * FROM loops WHERE id = ?')
     .bind(id)
     .first<LoopRow>();
-  if (!row) throw new LoopDataError('没有找到这个问题。');
+  if (!row) throw new LoopDataError('LOOP_NOT_FOUND');
   return row;
 }
 
@@ -237,9 +242,8 @@ export async function listLoops(): Promise<LoopItem[]> {
 export async function createLoop(title: string): Promise<LoopItem> {
   await ensureDatabase();
   const normalizedTitle = title.trim();
-  if (!normalizedTitle) throw new LoopDataError('请输入要记录的事情。');
-  if (normalizedTitle.length > 500)
-    throw new LoopDataError('标题请控制在 500 个字符以内。');
+  if (!normalizedTitle) throw new LoopDataError('TITLE_REQUIRED');
+  if (normalizedTitle.length > 500) throw new LoopDataError('TITLE_TOO_LONG');
 
   const id = crypto.randomUUID();
   const timestamp = new Date().toISOString();
@@ -277,21 +281,18 @@ export async function updateLoop(
   const currentRow = await findRow(id);
   const current = rowToLoop(currentRow);
   const title = patch.title === undefined ? current.title : patch.title.trim();
-  if (!title) throw new LoopDataError('标题不能为空。');
-  if (title.length > 500)
-    throw new LoopDataError('标题请控制在 500 个字符以内。');
+  if (!title) throw new LoopDataError('TITLE_REQUIRED');
+  if (title.length > 500) throw new LoopDataError('TITLE_TOO_LONG');
 
   if (current.status === 'closed') {
     const disallowed = Object.keys(patch).some(
       (key) => !['title', 'note'].includes(key),
     );
-    if (disallowed)
-      throw new LoopDataError('已关闭的问题必须经过“重新打开之前”的反思流程。');
+    if (disallowed) throw new LoopDataError('REOPEN_GUARD_REQUIRED');
   }
 
   const status = patch.status ?? current.status;
-  if (status === 'closed')
-    throw new LoopDataError('请使用关闭流程来关闭这个问题。');
+  if (status === 'closed') throw new LoopDataError('USE_CLOSE_FLOW');
   const impact = patch.impact === undefined ? current.impact : patch.impact;
   const note =
     patch.note === undefined ? current.note : optionalText(patch.note);
@@ -312,7 +313,7 @@ export async function updateLoop(
         : optionalText(patch.nextReviewDate)
       : null;
   if (nextReviewDate && !isValidLocalDateKey(nextReviewDate))
-    throw new LoopDataError('复查日期格式不正确。');
+    throw new LoopDataError('INVALID_REVIEW_DATE');
   const updatedAt = new Date().toISOString();
 
   const result = await database()
@@ -334,8 +335,7 @@ export async function updateLoop(
       currentRow.revision,
     )
     .run();
-  if (!result.meta.changes)
-    throw new LoopDataError('问题状态已经变化，请刷新后重试。');
+  if (!result.meta.changes) throw new LoopDataError('CONFLICT');
   return rowToLoop(await findRow(id));
 }
 
@@ -345,8 +345,7 @@ export async function closeLoop(
 ): Promise<LoopItem> {
   const currentRow = await findRow(id);
   const current = rowToLoop(currentRow);
-  if (current.status === 'closed')
-    throw new LoopDataError('这个问题已经关闭。');
+  if (current.status === 'closed') throw new LoopDataError('ALREADY_CLOSED');
 
   const closedAt = new Date().toISOString();
   const decision = optionalText(finalDecision) ?? current.decision;
@@ -370,8 +369,7 @@ export async function closeLoop(
       currentRow.revision,
     )
     .run();
-  if (!result.meta.changes)
-    throw new LoopDataError('问题状态已经变化，请刷新后重试。');
+  if (!result.meta.changes) throw new LoopDataError('CONFLICT');
   return rowToLoop(await findRow(id));
 }
 
@@ -382,15 +380,15 @@ export async function reopenLoop(
   localTomorrow?: string,
   localToday?: string,
 ): Promise<LoopItem> {
-  const validationError = validateReopenAnswers(answers);
-  if (validationError) throw new LoopDataError(validationError);
+  if (getReopenValidationErrorCode(answers))
+    throw new LoopDataError('INVALID_REOPEN_ANSWERS');
   if (action !== 'reopenNow' && action !== 'tomorrow')
-    throw new LoopDataError('请选择如何重新查看这个问题。');
+    throw new LoopDataError('INVALID_REOPEN_ACTION');
 
   const currentRow = await findRow(id);
   const current = rowToLoop(currentRow);
   if (current.status !== 'closed' || !current.closedAt)
-    throw new LoopDataError('只有已关闭的问题可以重新打开。');
+    throw new LoopDataError('NOT_CLOSED');
 
   const reopenDate = new Date().toISOString();
   const recommendation = evaluateReopen(current.impact, answers);
@@ -398,7 +396,7 @@ export async function reopenLoop(
     action === 'tomorrow' &&
     (current.impact !== 'low' || recommendation !== 'keepClosed')
   )
-    throw new LoopDataError('只有低影响且建议继续关闭的问题可以安排明天再看。');
+    throw new LoopDataError('COOLDOWN_NOT_ALLOWED');
   const targetStatus = action === 'tomorrow' ? 'later' : 'now';
   const validClientTomorrow =
     action === 'tomorrow' &&
@@ -446,8 +444,7 @@ export async function reopenLoop(
       currentRow.revision,
     )
     .run();
-  if (!result.meta.changes)
-    throw new LoopDataError('问题状态已经变化，请刷新后重试。');
+  if (!result.meta.changes) throw new LoopDataError('CONFLICT');
   return rowToLoop(await findRow(id));
 }
 
@@ -457,5 +454,5 @@ export async function deleteLoop(id: string): Promise<void> {
     .prepare('DELETE FROM loops WHERE id = ?')
     .bind(id)
     .run();
-  if (!result.meta.changes) throw new LoopDataError('没有找到这个问题。');
+  if (!result.meta.changes) throw new LoopDataError('LOOP_NOT_FOUND');
 }

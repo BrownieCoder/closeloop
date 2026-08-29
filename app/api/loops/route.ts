@@ -33,7 +33,7 @@ function json(data: unknown, init: ResponseInit = {}) {
 
 function objectBody(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new LoopDataError('请求内容格式不正确。');
+    throw new LoopDataError('INVALID_BODY');
   return value as Record<string, unknown>;
 }
 
@@ -42,7 +42,7 @@ async function readBody(request: Request) {
     return objectBody(await request.json());
   } catch (error) {
     if (error instanceof LoopDataError) throw error;
-    throw new LoopDataError('请求内容不是有效的 JSON。');
+    throw new LoopDataError('INVALID_JSON');
   }
 }
 
@@ -50,7 +50,7 @@ function optionalText(body: Record<string, unknown>, key: string) {
   const value = body[key];
   if (value === undefined || value === null || typeof value === 'string')
     return value as string | null | undefined;
-  throw new LoopDataError(`${key} 必须是文字或空值。`);
+  throw new LoopDataError('INVALID_TEXT');
 }
 
 function updatePatch(body: Record<string, unknown>): LoopUpdate {
@@ -66,26 +66,36 @@ function updatePatch(body: Record<string, unknown>): LoopUpdate {
     'nextReviewDate',
   ]);
   if (Object.keys(body).some((key) => !allowed.has(key)))
-    throw new LoopDataError('更新内容包含无法识别的字段。');
+    throw new LoopDataError('UNKNOWN_FIELD');
 
   const patch: LoopUpdate = {};
   if (body.title !== undefined) {
     if (typeof body.title !== 'string')
-      throw new LoopDataError('title 必须是文字。');
+      throw new LoopDataError('INVALID_TITLE');
     patch.title = body.title;
   }
   if (body.status !== undefined) {
-    if (typeof body.status !== 'string' || !OPEN_STATUSES.has(body.status as LoopStatus))
-      throw new LoopDataError('状态值无效。');
+    if (
+      typeof body.status !== 'string' ||
+      !OPEN_STATUSES.has(body.status as LoopStatus)
+    )
+      throw new LoopDataError('INVALID_STATUS');
     patch.status = body.status as LoopUpdate['status'];
   }
   if (body.impact !== undefined) {
-    if (body.impact !== null &&
-      (typeof body.impact !== 'string' || !IMPACTS.has(body.impact as Impact)))
-      throw new LoopDataError('影响程度无效。');
+    if (
+      body.impact !== null &&
+      (typeof body.impact !== 'string' || !IMPACTS.has(body.impact as Impact))
+    )
+      throw new LoopDataError('INVALID_IMPACT');
     patch.impact = body.impact as Impact | null;
   }
-  for (const key of ['note', 'waitingFor', 'decision', 'nextReviewDate'] as const) {
+  for (const key of [
+    'note',
+    'waitingFor',
+    'decision',
+    'nextReviewDate',
+  ] as const) {
     const value = optionalText(body, key);
     if (value !== undefined) patch[key] = value;
   }
@@ -104,17 +114,15 @@ function reopenAnswers(value: unknown): ReopenAnswers {
     typeof answers.reversibility !== 'string' ||
     !REVERSIBILITY.has(answers.reversibility)
   )
-    throw new LoopDataError('重新打开的反思答案不完整。');
+    throw new LoopDataError('INVALID_REOPEN_ANSWERS');
   return answers as unknown as ReopenAnswers;
 }
 
 function failure(error: unknown) {
   const expected = error instanceof LoopDataError;
-  const message =
-    error instanceof Error ? error.message : '数据操作没有完成，请稍后重试。';
   if (!expected) console.error(error);
   return json(
-    { error: expected ? message : '数据操作没有完成，请稍后重试。' },
+    { error: { code: expected ? error.code : 'INTERNAL_ERROR' } },
     { status: expected ? 400 : 500 },
   );
 }
@@ -131,7 +139,7 @@ export async function POST(request: Request) {
   try {
     const body = await readBody(request);
     if (typeof body.title !== 'string')
-      throw new LoopDataError('请输入要记录的事情。');
+      throw new LoopDataError('TITLE_REQUIRED');
     return json({ loop: await createLoop(body.title) }, { status: 201 });
   } catch (error) {
     return failure(error);
@@ -142,7 +150,7 @@ export async function PATCH(request: Request) {
   try {
     const body = await readBody(request);
     const id = typeof body.id === 'string' ? body.id : '';
-    if (!id) throw new LoopDataError('缺少问题编号。');
+    if (!id) throw new LoopDataError('MISSING_ID');
 
     if (body.action === 'close') {
       const decision = typeof body.decision === 'string' ? body.decision : null;
@@ -151,11 +159,14 @@ export async function PATCH(request: Request) {
     if (body.action === 'reopen') {
       const action = body.reopenAction;
       if (action !== 'reopenNow' && action !== 'tomorrow')
-        throw new LoopDataError('请选择如何重新查看这个问题。');
-      if (body.localTomorrow !== undefined && typeof body.localTomorrow !== 'string')
-        throw new LoopDataError('复查日期格式不正确。');
+        throw new LoopDataError('INVALID_REOPEN_ACTION');
+      if (
+        body.localTomorrow !== undefined &&
+        typeof body.localTomorrow !== 'string'
+      )
+        throw new LoopDataError('INVALID_REVIEW_DATE');
       if (body.localToday !== undefined && typeof body.localToday !== 'string')
-        throw new LoopDataError('本地日期格式不正确。');
+        throw new LoopDataError('INVALID_LOCAL_DATE');
       return json({
         loop: await reopenLoop(
           id,
@@ -169,7 +180,7 @@ export async function PATCH(request: Request) {
     if (body.action === 'update') {
       return json({ loop: await updateLoop(id, updatePatch(body)) });
     }
-    throw new LoopDataError('无法识别这次操作。');
+    throw new LoopDataError('UNKNOWN_ACTION');
   } catch (error) {
     return failure(error);
   }
@@ -179,7 +190,7 @@ export async function DELETE(request: Request) {
   try {
     const body = await readBody(request);
     if (typeof body.id !== 'string' || !body.id)
-      throw new LoopDataError('缺少问题编号。');
+      throw new LoopDataError('MISSING_ID');
     await deleteLoop(body.id);
     return json({ ok: true });
   } catch (error) {

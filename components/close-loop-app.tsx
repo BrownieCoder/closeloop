@@ -52,17 +52,12 @@ import {
   NativeSelectOption,
 } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
+import { useI18n } from '@/components/locale-provider';
 import {
   evaluateReopen,
-  formatDateTime,
-  formatLocalDate,
-  impactHints,
-  impactLabels,
   isReviewDue,
   localDateKey,
-  statusLabels,
   tomorrowDateKey,
-  validateReopenAnswers,
   type Impact,
   type LoopItem,
   type LoopStatus,
@@ -81,6 +76,11 @@ import {
   type ResolvedTheme,
   type ThemeMode,
 } from '@/lib/theme';
+import {
+  apiErrorMessageKey,
+  type MessageKey,
+  type Translator,
+} from '@/lib/i18n';
 
 type View = 'home' | 'inbox' | 'later' | 'waiting' | 'review' | 'search';
 
@@ -92,14 +92,29 @@ const emptyReopenAnswers: ReopenAnswers = {
   newDecision: '',
 };
 
-const viewLabels: Record<View, string> = {
-  home: '首页',
-  inbox: '收件箱',
-  later: '以后',
-  waiting: '等待',
-  review: '每周回顾',
-  search: '查找',
+const viewLabelKeys: Record<View, MessageKey> = {
+  home: 'nav.home',
+  inbox: 'nav.inbox',
+  later: 'nav.later',
+  waiting: 'nav.waiting',
+  review: 'nav.review',
+  search: 'nav.search',
 };
+
+const statusDescriptionKeys: Record<LoopStatus, MessageKey> = {
+  inbox: 'statusDescription.inbox',
+  now: 'statusDescription.now',
+  later: 'statusDescription.later',
+  waiting: 'statusDescription.waiting',
+  closed: 'statusDescription.closed',
+};
+
+class ApiRequestError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = 'ApiRequestError';
+  }
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -110,10 +125,15 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     cache: 'no-store',
   });
   const data = (await response.json().catch(() => ({}))) as T & {
-    error?: string;
+    error?: string | { code?: string };
   };
-  if (!response.ok)
-    throw new Error(data.error || '数据操作没有完成，请稍后重试。');
+  if (!response.ok) {
+    const code =
+      typeof data.error === 'object' && data.error?.code
+        ? data.error.code
+        : 'INTERNAL_ERROR';
+    throw new ApiRequestError(code);
+  }
   return data;
 }
 
@@ -134,20 +154,17 @@ function applyThemeMode(mode: ThemeMode): ResolvedTheme {
   return resolved;
 }
 
-function statusDescription(status: LoopStatus) {
-  if (status === 'inbox') return '还没有分类';
-  if (status === 'now') return '值得现在投入注意力';
-  if (status === 'later') return '现在不必思考';
-  if (status === 'waiting') return '等待外部条件';
-  return '已经得到足够好的答案';
+function statusDescription(t: Translator, status: LoopStatus) {
+  return t(statusDescriptionKeys[status]);
 }
 
 export function CloseLoopApp() {
+  const { t } = useI18n();
   const [loops, setLoops] = useState<LoopItem[]>([]);
   const [view, setView] = useState<View>('home');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
   const [notice, setNotice] = useState('');
   const [captureTitle, setCaptureTitle] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -196,8 +213,13 @@ export function CloseLoopApp() {
         if (active) setLoops(data.loops);
       })
       .catch((caught: unknown) => {
-        if (active)
-          setError(caught instanceof Error ? caught.message : '数据读取失败。');
+        if (active) {
+          setError(
+            caught instanceof ApiRequestError
+              ? apiErrorMessageKey(caught.code)
+              : 'error.loadFailed',
+          );
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -245,9 +267,13 @@ export function CloseLoopApp() {
       });
       setLoops((current) => [data.loop, ...current]);
       setCaptureTitle('');
-      setNotice('已放入收件箱。');
+      setNotice(t('notice.captured'));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '记录失败。');
+      setError(
+        caught instanceof ApiRequestError
+          ? apiErrorMessageKey(caught.code)
+          : 'error.captureFailed',
+      );
     } finally {
       setSaving(false);
     }
@@ -274,10 +300,14 @@ export function CloseLoopApp() {
         body: JSON.stringify({ id, action: 'update', ...patch }),
       });
       replaceLoop(data.loop);
-      setNotice('已保存。');
+      setNotice(t('notice.saved'));
       return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '保存失败。');
+      setError(
+        caught instanceof ApiRequestError
+          ? apiErrorMessageKey(caught.code)
+          : 'error.saveFailed',
+      );
       return false;
     } finally {
       setSaving(false);
@@ -296,10 +326,14 @@ export function CloseLoopApp() {
       replaceLoop(data.loop);
       setSelectedId(null);
       setCloseTargetId(null);
-      setNotice('这个问题已关闭。');
+      setNotice(t('notice.closed'));
       return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '关闭失败。');
+      setError(
+        caught instanceof ApiRequestError
+          ? apiErrorMessageKey(caught.code)
+          : 'error.closeFailed',
+      );
       return false;
     } finally {
       setSaving(false);
@@ -331,12 +365,16 @@ export function CloseLoopApp() {
       setReopenTargetId(null);
       setNotice(
         reopenAction === 'tomorrow'
-          ? '已安排明天重新查看。'
-          : '这个问题已重新打开。',
+          ? t('notice.reviewTomorrow')
+          : t('notice.reopened'),
       );
       return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '重新打开失败。');
+      setError(
+        caught instanceof ApiRequestError
+          ? apiErrorMessageKey(caught.code)
+          : 'error.reopenFailed',
+      );
       return false;
     } finally {
       setSaving(false);
@@ -355,9 +393,13 @@ export function CloseLoopApp() {
       setLoops((current) => current.filter((item) => item.id !== id));
       setSelectedId(null);
       setDeleteTargetId(null);
-      setNotice('已删除。');
+      setNotice(t('notice.deleted'));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '删除失败。');
+      setError(
+        caught instanceof ApiRequestError
+          ? apiErrorMessageKey(caught.code)
+          : 'error.deleteFailed',
+      );
     } finally {
       setSaving(false);
     }
@@ -380,57 +422,60 @@ export function CloseLoopApp() {
 
   return (
     <div className="app-shell min-h-dvh bg-background text-foreground">
-      <aside className="desktop-sidebar" aria-label="主导航">
+      <aside className="desktop-sidebar" aria-label={t('nav.main')}>
         <div className="sidebar-brand">CloseLoop</div>
         <nav className="mt-10 space-y-1">
           <SideNavButton
             icon={CircleDot}
-            label="首页"
+            label={t('nav.home')}
             active={view === 'home'}
             onClick={() => setView('home')}
           />
           <SideNavButton
             icon={Inbox}
-            label="收件箱"
+            label={t('nav.inbox')}
             count={counts.inbox}
             active={view === 'inbox'}
             onClick={() => setView('inbox')}
           />
           <SideNavButton
             icon={Clock3}
-            label="以后"
+            label={t('nav.later')}
             count={counts.later}
             active={view === 'later'}
             onClick={() => setView('later')}
           />
           <SideNavButton
             icon={RotateCcw}
-            label="等待"
+            label={t('nav.waiting')}
             count={counts.waiting}
             active={view === 'waiting'}
             onClick={() => setView('waiting')}
           />
           <SideNavButton
             icon={ListChecks}
-            label="每周回顾"
+            label={t('nav.review')}
             active={view === 'review'}
             onClick={() => setView('review')}
           />
           <SideNavButton
             icon={Search}
-            label="查找"
+            label={t('nav.search')}
             active={view === 'search'}
             onClick={() => setView('search')}
           />
         </nav>
         <div className="mt-auto pt-8">
-          <ThemeToggle
-            mode={themeMode}
-            resolved={resolvedTheme}
-            onChange={setThemeMode}
-          />
+          <div className="preferences-stack">
+            <LanguageToggle />
+            <ThemeToggle
+              mode={themeMode}
+              resolved={resolvedTheme}
+              onChange={setThemeMode}
+            />
+          </div>
           <p className="mt-5 text-xs leading-5 text-muted-foreground">
-            记录。判断。关闭。忘记。
+            {t('app.tagline')}
           </p>
         </div>
       </aside>
@@ -440,24 +485,27 @@ export function CloseLoopApp() {
           <span className="font-display text-lg font-semibold tracking-[-0.025em]">
             CloseLoop
           </span>
-          <ThemeToggle
-            compact
-            mode={themeMode}
-            resolved={resolvedTheme}
-            onChange={setThemeMode}
-          />
+          <div className="mobile-header-actions">
+            <LanguageToggle compact />
+            <ThemeToggle
+              compact
+              mode={themeMode}
+              resolved={resolvedTheme}
+              onChange={setThemeMode}
+            />
+          </div>
         </header>
 
         <main className="content-column">
           {error && (
             <div role="alert" className="error-banner">
-              <span>{error}</span>
+              <span>{t(error)}</span>
               <button
                 type="button"
                 onClick={() => setError(null)}
-                aria-label="关闭错误提示"
+                aria-label={t('error.dismissLabel')}
               >
-                关闭
+                {t('common.close')}
               </button>
             </div>
           )}
@@ -507,29 +555,29 @@ export function CloseLoopApp() {
           )}
         </main>
 
-        <nav className="mobile-bottom-nav" aria-label="主导航">
+        <nav className="mobile-bottom-nav" aria-label={t('nav.main')}>
           <MobileNavButton
             icon={CircleDot}
-            label="首页"
+            label={t('nav.home')}
             active={view === 'home'}
             onClick={() => setView('home')}
           />
           <MobileNavButton
             icon={Inbox}
-            label="收件箱"
+            label={t('nav.inbox')}
             active={view === 'inbox'}
             count={counts.inbox}
             onClick={() => setView('inbox')}
           />
           <MobileNavButton
             icon={ListChecks}
-            label="回顾"
+            label={t('nav.reviewShort')}
             active={view === 'review'}
             onClick={() => setView('review')}
           />
           <MobileNavButton
             icon={Search}
-            label="查找"
+            label={t('nav.search')}
             active={view === 'search'}
             onClick={() => setView('search')}
           />
@@ -643,6 +691,55 @@ function MobileNavButton({
   );
 }
 
+function LanguageToggle({ compact = false }: { compact?: boolean }) {
+  const { locale, setLocale, t } = useI18n();
+  const nextLocale = locale === 'en' ? 'zh-CN' : 'en';
+  const currentLabel = t(locale === 'en' ? 'language.en' : 'language.zh-CN');
+  const nextLabel = t(nextLocale === 'en' ? 'language.en' : 'language.zh-CN');
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        className="language-compact-toggle"
+        onClick={() => setLocale(nextLocale)}
+        aria-label={`${t('language.label')}: ${nextLabel}`}
+        title={`${t('language.label')}: ${nextLabel}`}
+      >
+        {t(locale === 'en' ? 'language.zh-CNShort' : 'language.enShort')}
+      </button>
+    );
+  }
+
+  return (
+    <fieldset className="language-picker">
+      <legend className="sr-only">{t('language.label')}</legend>
+      <div className="language-picker-heading">
+        <span>{t('language.label')}</span>
+        <span>{currentLabel}</span>
+      </div>
+      <div className="language-segments">
+        {(
+          [
+            ['en', t('language.enShort'), 'language.en'],
+            ['zh-CN', t('language.zh-CNShort'), 'language.zh-CN'],
+          ] as const
+        ).map(([value, shortLabel, labelKey]) => (
+          <button
+            key={value}
+            type="button"
+            aria-label={t(labelKey)}
+            aria-pressed={locale === value}
+            onClick={() => setLocale(value)}
+          >
+            <span>{shortLabel}</span>
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 function ThemeToggle({
   compact = false,
   mode,
@@ -654,19 +751,23 @@ function ThemeToggle({
   resolved: ResolvedTheme;
   onChange: (mode: ThemeMode) => void;
 }) {
-  const currentLabel = resolved === 'dark' ? '深色' : '浅色';
+  const { t } = useI18n();
+  const currentLabel = t(resolved === 'dark' ? 'theme.dark' : 'theme.light');
 
   if (compact) {
     const Icon = mode === 'system' ? Monitor : mode === 'dark' ? Moon : Sun;
-    const label = mode === 'system' ? `自动 · ${currentLabel}` : currentLabel;
+    const label =
+      mode === 'system'
+        ? t('theme.autoCurrent', { current: currentLabel })
+        : currentLabel;
     return (
       <Button
         type="button"
         variant="ghost"
         size="lg"
         onClick={() => onChange(nextThemeMode(mode))}
-        aria-label={`外观：${label}，点击切换`}
-        title={`外观：${label}`}
+        aria-label={t('theme.toggleLabel', { label })}
+        title={t('theme.title', { label })}
         className="theme-compact-toggle"
       >
         <Icon aria-hidden="true" />
@@ -680,20 +781,20 @@ function ThemeToggle({
     label: string;
     icon: typeof Monitor;
   }> = [
-    { value: 'system', label: '自动', icon: Monitor },
-    { value: 'light', label: '浅色', icon: Sun },
-    { value: 'dark', label: '深色', icon: Moon },
+    { value: 'system', label: t('theme.system'), icon: Monitor },
+    { value: 'light', label: t('theme.light'), icon: Sun },
+    { value: 'dark', label: t('theme.dark'), icon: Moon },
   ];
 
   return (
     <fieldset className="theme-picker">
-      <legend className="sr-only">外观模式</legend>
+      <legend className="sr-only">{t('theme.modeLabel')}</legend>
       <div className="theme-picker-heading">
-        <span>外观</span>
+        <span>{t('theme.label')}</span>
         <span>
           {mode === 'system'
-            ? `跟随系统 · 当前${currentLabel}`
-            : `固定${currentLabel}`}
+            ? t('theme.followingSystem', { current: currentLabel })
+            : t('theme.fixed', { current: currentLabel })}
         </span>
       </div>
       <div className="theme-segments">
@@ -718,40 +819,30 @@ function ThemeToggle({
 }
 
 function QuietLoading() {
+  const { t } = useI18n();
   return (
     <div
       className="py-24 text-center text-sm text-muted-foreground"
       aria-live="polite"
     >
-      正在读取你的问题…
+      {t('app.loading')}
     </div>
   );
 }
 
 function PageHeading({
+  view,
   title,
   description,
 }: {
+  view: Exclude<View, 'home'>;
   title: string;
   description: string;
 }) {
+  const { t } = useI18n();
   return (
     <header className="page-heading">
-      <p className="eyebrow">
-        {
-          viewLabels[
-            title === '收件箱'
-              ? 'inbox'
-              : title === '以后'
-                ? 'later'
-                : title === '等待'
-                  ? 'waiting'
-                  : title === '查找'
-                    ? 'search'
-                    : 'review'
-          ]
-        }
-      </p>
+      <p className="eyebrow">{t(viewLabelKeys[view])}</p>
       <h1>{title}</h1>
       <p>{description}</p>
     </header>
@@ -779,6 +870,7 @@ function HomeView({
   onOpen: (id: string) => void;
   onNavigate: (view: View) => void;
 }) {
+  const { locale, t, formatLoopCount } = useI18n();
   const now = loops.filter((item) => item.status === 'now');
   const [dailyEncouragement, setDailyEncouragement] = useState<string>(
     DAILY_ENCOURAGEMENTS[0],
@@ -786,7 +878,7 @@ function HomeView({
 
   useEffect(() => {
     const refreshEncouragement = () => {
-      setDailyEncouragement(encouragementForDate());
+      setDailyEncouragement(encouragementForDate(new Date(), locale));
     };
     const timer = window.setTimeout(refreshEncouragement, 0);
 
@@ -798,7 +890,7 @@ function HomeView({
       window.removeEventListener('focus', refreshEncouragement);
       document.removeEventListener('visibilitychange', refreshEncouragement);
     };
-  }, []);
+  }, [locale]);
 
   return (
     <>
@@ -808,14 +900,14 @@ function HomeView({
           {dailyEncouragement}
         </p>
         <h1 id="capture-heading" className="home-question">
-          现在有什么事情占着你的脑子？
+          {t('home.question')}
         </h1>
         <form
           onSubmit={onCapture}
           className="capture-surface mt-5 flex items-end gap-3"
         >
           <label htmlFor="quick-capture" className="sr-only">
-            快速记录
+            {t('home.quickCapture')}
           </label>
           <textarea
             id="quick-capture"
@@ -824,13 +916,13 @@ function HomeView({
             onKeyDown={onKeyDown}
             rows={2}
             maxLength={500}
-            placeholder="写下来，先放在这里。"
+            placeholder={t('home.capturePlaceholder')}
             className="min-h-14 flex-1 resize-none bg-transparent py-1 text-[17px] leading-7 outline-none placeholder:text-muted-foreground/75"
           />
           <Button
             type="submit"
             size="icon-lg"
-            aria-label="放入收件箱"
+            aria-label={t('home.captureAction')}
             disabled={!title.trim() || saving}
             className="mb-0.5 size-11 rounded-full"
           >
@@ -838,24 +930,24 @@ function HomeView({
           </Button>
         </form>
         <p className="mt-2 text-sm text-muted-foreground">
-          无需分类，稍后再处理。按 Shift + Enter 换行。
+          {t('home.captureHint')}
         </p>
       </section>
 
       <section className="mt-12" aria-labelledby="now-heading">
         <div className="section-heading">
-          <h2 id="now-heading">现在</h2>
-          <span>{counts.now} 个问题</span>
+          <h2 id="now-heading">{t('home.now')}</h2>
+          <span>{formatLoopCount(counts.now)}</span>
         </div>
         {now.length ? (
           <LoopList loops={now} onOpen={onOpen} />
         ) : (
-          <EmptyState title="现在没有需要处理的问题。" body="可以放心离开。" />
+          <EmptyState title={t('home.emptyTitle')} body={t('home.emptyBody')} />
         )}
       </section>
 
       <nav
-        aria-label="其他列表"
+        aria-label={t('nav.otherLists')}
         className="quiet-counts mt-5 grid grid-cols-3 divide-x divide-border rounded-2xl border border-border bg-card"
       >
         <button
@@ -864,21 +956,21 @@ function HomeView({
           className="quiet-count"
         >
           <Inbox aria-hidden="true" />
-          收件箱 <span>{counts.inbox}</span>
+          {t('nav.inbox')} <span>{counts.inbox}</span>
         </button>
         <button
           type="button"
           onClick={() => onNavigate('later')}
           className="quiet-count"
         >
-          以后 <span>{counts.later}</span>
+          {t('nav.later')} <span>{counts.later}</span>
         </button>
         <button
           type="button"
           onClick={() => onNavigate('waiting')}
           className="quiet-count"
         >
-          等待 <span>{counts.waiting}</span>
+          {t('nav.waiting')} <span>{counts.waiting}</span>
         </button>
       </nav>
     </>
@@ -898,11 +990,13 @@ function InboxView({
   onUpdate: (id: string, patch: Record<string, unknown>) => Promise<boolean>;
   onClose: (id: string) => void;
 }) {
+  const { t, statusLabels, impactLabels } = useI18n();
   return (
     <>
       <PageHeading
-        title="收件箱"
-        description="先判断它值得什么时候处理。其余内容可以稍后再补。"
+        view="inbox"
+        title={t('nav.inbox')}
+        description={t('inbox.description')}
       />
       {loops.length ? (
         <div className="mt-8 divide-y divide-border border-y border-border">
@@ -917,12 +1011,12 @@ function InboxView({
                   {item.title}
                 </span>
                 <span className="mt-1 block text-xs text-muted-foreground">
-                  {statusDescription(item.status)}
+                  {statusDescription(t, item.status)}
                 </span>
               </button>
               <div className="inbox-controls">
                 <label className="sr-only" htmlFor={`impact-${item.id}`}>
-                  影响程度
+                  {t('impact.levelLabel')}
                 </label>
                 <NativeSelect
                   id={`impact-${item.id}`}
@@ -936,13 +1030,17 @@ function InboxView({
                   }
                   className="w-full sm:w-32"
                 >
-                  <NativeSelectOption value="">影响程度</NativeSelectOption>
-                  <NativeSelectOption value="high">高影响</NativeSelectOption>
-                  <NativeSelectOption value="medium">中影响</NativeSelectOption>
-                  <NativeSelectOption value="low">低影响</NativeSelectOption>
+                  <NativeSelectOption value="">
+                    {t('impact.levelLabel')}
+                  </NativeSelectOption>
+                  {(Object.keys(impactLabels) as Impact[]).map((impact) => (
+                    <NativeSelectOption key={impact} value={impact}>
+                      {impactLabels[impact]}
+                    </NativeSelectOption>
+                  ))}
                 </NativeSelect>
                 <label className="sr-only" htmlFor={`status-${item.id}`}>
-                  放到
+                  {t('inbox.moveTo')}
                 </label>
                 <NativeSelect
                   id={`status-${item.id}`}
@@ -956,18 +1054,18 @@ function InboxView({
                   }}
                   className="w-full sm:w-32"
                 >
-                  <NativeSelectOption value="inbox">收件箱</NativeSelectOption>
-                  <NativeSelectOption value="now">现在</NativeSelectOption>
-                  <NativeSelectOption value="later">以后</NativeSelectOption>
-                  <NativeSelectOption value="waiting">等待</NativeSelectOption>
-                  <NativeSelectOption value="closed">已关闭</NativeSelectOption>
+                  {(Object.keys(statusLabels) as LoopStatus[]).map((status) => (
+                    <NativeSelectOption key={status} value={status}>
+                      {statusLabels[status]}
+                    </NativeSelectOption>
+                  ))}
                 </NativeSelect>
               </div>
             </div>
           ))}
         </div>
       ) : (
-        <EmptyState title="收件箱是空的。" body="暂时没有需要分类的问题。" />
+        <EmptyState title={t('inbox.emptyTitle')} body={t('inbox.emptyBody')} />
       )}
     </>
   );
@@ -982,19 +1080,22 @@ function StatusView({
   loops: LoopItem[];
   onOpen: (id: string) => void;
 }) {
+  const { t, statusLabels } = useI18n();
   const due = loops.filter((item) => isReviewDue(item.nextReviewDate));
   const resting = loops.filter((item) => !isReviewDue(item.nextReviewDate));
   const description =
-    status === 'later'
-      ? '在下次查看日期之前，不需要让它出现在首页。'
-      : '等外部条件发生变化，再回来判断。';
+    status === 'later' ? t('later.description') : t('waiting.description');
   return (
     <>
-      <PageHeading title={statusLabels[status]} description={description} />
+      <PageHeading
+        view={status}
+        title={statusLabels[status]}
+        description={description}
+      />
       {due.length > 0 && (
         <section className="mt-9">
           <div className="section-heading">
-            <h2>需要重新查看</h2>
+            <h2>{t('statusView.dueHeading')}</h2>
             <span>{due.length}</span>
           </div>
           <LoopList loops={due} onOpen={onOpen} />
@@ -1002,15 +1103,21 @@ function StatusView({
       )}
       <section className={due.length ? 'mt-10' : 'mt-9'}>
         <div className="section-heading">
-          <h2>{status === 'later' ? '暂时放下' : '仍在等待'}</h2>
+          <h2>
+            {t(
+              status === 'later'
+                ? 'statusView.laterRestingHeading'
+                : 'statusView.waitingRestingHeading',
+            )}
+          </h2>
           <span>{resting.length}</span>
         </div>
         {resting.length ? (
           <LoopList loops={resting} onOpen={onOpen} />
         ) : (
           <EmptyState
-            title="这里暂时没有问题。"
-            body="到期的问题仍会保留原来的状态。"
+            title={t('statusView.emptyTitle')}
+            body={t('statusView.emptyBody')}
           />
         )}
       </section>
@@ -1025,20 +1132,24 @@ function WeeklyReview({
   loops: LoopItem[];
   onOpen: (id: string) => void;
 }) {
+  const { t } = useI18n();
   const groups = [
     {
-      title: '尚未分类',
+      title: t('review.uncategorized'),
       items: loops.filter((item) => item.status === 'inbox'),
     },
-    { title: '现在', items: loops.filter((item) => item.status === 'now') },
     {
-      title: '需要重新查看 · 以后',
+      title: t('review.now'),
+      items: loops.filter((item) => item.status === 'now'),
+    },
+    {
+      title: t('review.laterDue'),
       items: loops.filter(
         (item) => item.status === 'later' && isReviewDue(item.nextReviewDate),
       ),
     },
     {
-      title: '需要重新查看 · 等待',
+      title: t('review.waitingDue'),
       items: loops.filter(
         (item) => item.status === 'waiting' && isReviewDue(item.nextReviewDate),
       ),
@@ -1048,9 +1159,9 @@ function WeeklyReview({
   return (
     <>
       <header className="page-heading">
-        <p className="eyebrow">每周回顾</p>
-        <h1>现在真正值得你注意的是什么？</h1>
-        <p>只看尚未分类、正在处理和已经到期的问题。</p>
+        <p className="eyebrow">{t('nav.review')}</p>
+        <h1>{t('review.question')}</h1>
+        <p>{t('review.description')}</p>
       </header>
       <div className="mt-10 space-y-10">
         {groups.map((group) => (
@@ -1063,7 +1174,7 @@ function WeeklyReview({
               <LoopList loops={group.items} onOpen={onOpen} />
             ) : (
               <p className="border-b border-border py-5 text-sm text-muted-foreground">
-                没有需要查看的问题。
+                {t('review.groupEmpty')}
               </p>
             )}
           </section>
@@ -1072,7 +1183,7 @@ function WeeklyReview({
       {total === 0 && (
         <div className="review-complete">
           <Check aria-hidden="true" />
-          <span>本周回顾已完成。</span>
+          <span>{t('review.complete')}</span>
         </div>
       )}
     </>
@@ -1086,32 +1197,35 @@ function SearchView({
   loops: LoopItem[];
   onOpen: (id: string) => void;
 }) {
+  const { locale, t, statusLabels, impactLabels } = useI18n();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<LoopStatus | 'all'>('all');
   const [impact, setImpact] = useState<Impact | 'all'>('all');
   const results = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase('zh-CN');
+    const normalized = query.trim().normalize('NFKC').toLocaleLowerCase(locale);
     return loops.filter((item) => {
       const searchable = [item.title, item.note, item.decision]
         .filter(Boolean)
         .join('\n')
-        .toLocaleLowerCase('zh-CN');
+        .normalize('NFKC')
+        .toLocaleLowerCase(locale);
       return (
         (!normalized || searchable.includes(normalized)) &&
         (status === 'all' || item.status === status) &&
         (impact === 'all' || item.impact === impact)
       );
     });
-  }, [impact, loops, query, status]);
+  }, [impact, locale, loops, query, status]);
   return (
     <>
       <PageHeading
-        title="查找"
-        description="已关闭的问题也会出现在搜索结果中。"
+        view="search"
+        title={t('nav.search')}
+        description={t('search.description')}
       />
       <div className="mt-7 space-y-3">
         <label htmlFor="search-loops" className="sr-only">
-          搜索问题
+          {t('search.label')}
         </label>
         <div className="relative">
           <Search
@@ -1123,13 +1237,13 @@ function SearchView({
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索标题、记录或结论"
+            placeholder={t('search.placeholder')}
             className="h-12 rounded-xl pl-10 text-base"
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <label>
-            <span className="sr-only">按状态筛选</span>
+            <span className="sr-only">{t('search.statusFilter')}</span>
             <NativeSelect
               value={status}
               onChange={(event) =>
@@ -1137,7 +1251,9 @@ function SearchView({
               }
               className="w-full"
             >
-              <NativeSelectOption value="all">全部状态</NativeSelectOption>
+              <NativeSelectOption value="all">
+                {t('search.allStatuses')}
+              </NativeSelectOption>
               {(Object.keys(statusLabels) as LoopStatus[]).map((value) => (
                 <NativeSelectOption key={value} value={value}>
                   {statusLabels[value]}
@@ -1146,7 +1262,7 @@ function SearchView({
             </NativeSelect>
           </label>
           <label>
-            <span className="sr-only">按影响筛选</span>
+            <span className="sr-only">{t('search.impactFilter')}</span>
             <NativeSelect
               value={impact}
               onChange={(event) =>
@@ -1154,7 +1270,9 @@ function SearchView({
               }
               className="w-full"
             >
-              <NativeSelectOption value="all">全部影响</NativeSelectOption>
+              <NativeSelectOption value="all">
+                {t('search.allImpacts')}
+              </NativeSelectOption>
               {(Object.keys(impactLabels) as Impact[]).map((value) => (
                 <NativeSelectOption key={value} value={value}>
                   {impactLabels[value]}
@@ -1166,15 +1284,15 @@ function SearchView({
       </div>
       <section className="mt-8">
         <div className="section-heading">
-          <h2>结果</h2>
+          <h2>{t('search.results')}</h2>
           <span>{results.length}</span>
         </div>
         {results.length ? (
           <LoopList loops={results} onOpen={onOpen} />
         ) : (
           <EmptyState
-            title="没有找到相关问题。"
-            body="可以尝试更短的关键词或清除筛选。"
+            title={t('search.emptyTitle')}
+            body={t('search.emptyBody')}
           />
         )}
       </section>
@@ -1189,6 +1307,7 @@ function LoopList({
   loops: LoopItem[];
   onOpen: (id: string) => void;
 }) {
+  const { t, statusLabels, impactLabels, formatLocalDate } = useI18n();
   return (
     <div className="divide-y divide-border border-b border-border">
       {loops.map((item) => (
@@ -1215,7 +1334,7 @@ function LoopList({
                   <span aria-hidden="true">·</span>
                   <span>
                     {isReviewDue(item.nextReviewDate)
-                      ? '已到查看日期'
+                      ? t('date.reviewDue')
                       : formatLocalDate(item.nextReviewDate)}
                   </span>
                 </>
@@ -1259,6 +1378,15 @@ function LoopDetailDialog({
   onRequestReopen: (id: string) => void;
   onRequestDelete: (id: string) => void;
 }) {
+  const {
+    t,
+    statusLabels,
+    impactLabels,
+    impactHints,
+    formatLocalDate,
+    formatDateTime,
+    formatReopenCount,
+  } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>(() =>
     item
@@ -1300,17 +1428,21 @@ function LoopDetailDialog({
 
   return (
     <Dialog open={Boolean(item)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="detail-dialog" showCloseButton>
+      <DialogContent
+        className="detail-dialog"
+        showCloseButton
+        closeLabel={t('common.close')}
+      >
         {editing ? (
           <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
             <DialogHeader className="border-b border-border px-5 pb-5 pt-1 sm:px-7">
-              <DialogTitle className="text-xl">编辑问题</DialogTitle>
-              <DialogDescription>
-                只保留下一步判断真正需要的信息。
-              </DialogDescription>
+              <DialogTitle className="text-xl">
+                {t('loop.editTitle')}
+              </DialogTitle>
+              <DialogDescription>{t('loop.editDescription')}</DialogDescription>
             </DialogHeader>
             <div className="dialog-scroll form-stack">
-              <Field label="标题" htmlFor="edit-title">
+              <Field label={t('loop.title')} htmlFor="edit-title">
                 <Input
                   id="edit-title"
                   required
@@ -1323,7 +1455,7 @@ function LoopDetailDialog({
                 />
               </Field>
               <div className="grid grid-cols-2 gap-4">
-                <Field label="状态" htmlFor="edit-status">
+                <Field label={t('loop.status')} htmlFor="edit-status">
                   <NativeSelect
                     id="edit-status"
                     value={draft.status}
@@ -1332,17 +1464,16 @@ function LoopDetailDialog({
                     }
                     className="w-full"
                   >
-                    <NativeSelectOption value="inbox">
-                      收件箱
-                    </NativeSelectOption>
-                    <NativeSelectOption value="now">现在</NativeSelectOption>
-                    <NativeSelectOption value="later">以后</NativeSelectOption>
-                    <NativeSelectOption value="waiting">
-                      等待
-                    </NativeSelectOption>
+                    {(['inbox', 'now', 'later', 'waiting'] as LoopStatus[]).map(
+                      (status) => (
+                        <NativeSelectOption key={status} value={status}>
+                          {statusLabels[status]}
+                        </NativeSelectOption>
+                      ),
+                    )}
                   </NativeSelect>
                 </Field>
-                <Field label="影响" htmlFor="edit-impact">
+                <Field label={t('loop.impact')} htmlFor="edit-impact">
                   <NativeSelect
                     id="edit-impact"
                     value={draft.impact}
@@ -1351,12 +1482,14 @@ function LoopDetailDialog({
                     }
                     className="w-full"
                   >
-                    <NativeSelectOption value="">未设置</NativeSelectOption>
-                    <NativeSelectOption value="high">高影响</NativeSelectOption>
-                    <NativeSelectOption value="medium">
-                      中影响
+                    <NativeSelectOption value="">
+                      {t('common.notSet')}
                     </NativeSelectOption>
-                    <NativeSelectOption value="low">低影响</NativeSelectOption>
+                    {(Object.keys(impactLabels) as Impact[]).map((impact) => (
+                      <NativeSelectOption key={impact} value={impact}>
+                        {impactLabels[impact]}
+                      </NativeSelectOption>
+                    ))}
                   </NativeSelect>
                 </Field>
               </div>
@@ -1366,7 +1499,10 @@ function LoopDetailDialog({
                 </p>
               )}
               {(draft.status === 'later' || draft.status === 'waiting') && (
-                <Field label="下次查看日期（可选）" htmlFor="edit-review">
+                <Field
+                  label={t('loop.nextReviewOptional')}
+                  htmlFor="edit-review"
+                >
                   <Input
                     id="edit-review"
                     type="date"
@@ -1379,19 +1515,25 @@ function LoopDetailDialog({
                 </Field>
               )}
               {draft.status === 'waiting' && (
-                <Field label="在等什么？（可选）" htmlFor="edit-waiting">
+                <Field
+                  label={t('loop.waitingForOptional')}
+                  htmlFor="edit-waiting"
+                >
                   <Input
                     id="edit-waiting"
                     value={draft.waitingFor}
                     onChange={(event) =>
                       setDraft({ ...draft, waitingFor: event.target.value })
                     }
-                    placeholder="例如：等待对方回复"
+                    placeholder={t('loop.waitingForPlaceholder')}
                     className="h-11"
                   />
                 </Field>
               )}
-              <Field label="当前结论（可选）" htmlFor="edit-decision">
+              <Field
+                label={t('loop.currentDecisionOptional')}
+                htmlFor="edit-decision"
+              >
                 <Textarea
                   id="edit-decision"
                   value={draft.decision}
@@ -1401,7 +1543,7 @@ function LoopDetailDialog({
                   rows={4}
                 />
               </Field>
-              <Field label="补充记录（可选）" htmlFor="edit-note">
+              <Field label={t('loop.noteOptional')} htmlFor="edit-note">
                 <Textarea
                   id="edit-note"
                   value={draft.note}
@@ -1419,14 +1561,14 @@ function LoopDetailDialog({
                 size="lg"
                 onClick={() => setEditing(false)}
               >
-                取消
+                {t('common.cancel')}
               </Button>
               <Button
                 type="submit"
                 size="lg"
                 disabled={saving || !draft.title.trim()}
               >
-                保存
+                {t('common.save')}
               </Button>
             </DialogFooter>
           </form>
@@ -1441,29 +1583,39 @@ function LoopDetailDialog({
                 {item.title}
               </DialogTitle>
               <DialogDescription>
-                {statusDescription(item.status)}
+                {statusDescription(t, item.status)}
               </DialogDescription>
             </DialogHeader>
             <div className="dialog-scroll detail-content">
               {item.status === 'closed' && (
                 <section className="decision-block">
-                  <p className="eyebrow">最终结论</p>
-                  <p>{item.decision || '关闭时没有补充结论。'}</p>
-                  <span>关闭于 {formatDateTime(item.closedAt)}</span>
+                  <p className="eyebrow">{t('loop.finalDecision')}</p>
+                  <p>{item.decision || t('loop.noFinalDecision')}</p>
+                  <span>
+                    {t('loop.closedAt', {
+                      date: formatDateTime(item.closedAt),
+                    })}
+                  </span>
                 </section>
               )}
               {item.status !== 'closed' && item.decision && (
-                <DetailSection label="当前结论" value={item.decision} />
+                <DetailSection
+                  label={t('loop.currentDecision')}
+                  value={item.decision}
+                />
               )}
               {item.waitingFor && (
-                <DetailSection label="在等什么？" value={item.waitingFor} />
+                <DetailSection
+                  label={t('loop.waitingFor')}
+                  value={item.waitingFor}
+                />
               )}
               {item.note && (
-                <DetailSection label="补充记录" value={item.note} />
+                <DetailSection label={t('loop.note')} value={item.note} />
               )}
               {(item.status === 'later' || item.status === 'waiting') && (
                 <DetailSection
-                  label="下次查看"
+                  label={t('loop.nextReview')}
                   value={formatLocalDate(item.nextReviewDate)}
                 />
               )}
@@ -1472,38 +1624,38 @@ function LoopDetailDialog({
                   <span>{impactHints[item.impact]}</span>
                   <p>
                     {item.impact === 'low'
-                      ? '足够好的决定，可能就是最优决定。'
-                      : '这个问题需要彻底搞清楚，还是已经足够解决？'}
+                      ? t('loop.lowImpactReminder')
+                      : t('loop.otherImpactReminder')}
                   </p>
                 </div>
               )}
               {item.reopenCount > 0 && (
                 <div className="history-block">
                   <p className="font-medium">
-                    这个问题已经重新打开 {item.reopenCount} 次
+                    {formatReopenCount(item.reopenCount)}
                   </p>
                   {item.reopenCount >= 2 && (
                     <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                      这个问题已经被多次重新打开。请考虑：重复分析是否真的改善了决定，还是只延长了思考过程？
+                      {t('loop.reopenRepeatedWarning')}
                     </p>
                   )}
                   <details className="mt-4">
-                    <summary>查看重新打开历史</summary>
+                    <summary>{t('loop.reopenHistory')}</summary>
                     <div className="mt-4 space-y-5">
                       {[...item.reopenHistory].reverse().map((entry) => (
                         <div key={entry.id} className="history-entry">
                           <span>{formatDateTime(entry.reopenDate)}</span>
                           <p>
-                            <strong>新的情况：</strong>
+                            <strong>{t('loop.newSituation')}</strong>
                             {entry.newInformation}
                           </p>
                           <p>
-                            <strong>新的决定：</strong>
+                            <strong>{t('loop.newDecision')}</strong>
                             {entry.reason}
                           </p>
                           {entry.previousDecision && (
                             <p>
-                              <strong>原结论：</strong>
+                              <strong>{t('loop.previousDecision')}</strong>
                               {entry.previousDecision}
                             </p>
                           )}
@@ -1522,7 +1674,7 @@ function LoopDetailDialog({
                 onClick={() => onRequestDelete(item.id)}
               >
                 <Trash2 aria-hidden="true" />
-                删除
+                {t('common.delete')}
               </Button>
               <div className="flex-1" />
               {item.status !== 'closed' && (
@@ -1533,7 +1685,7 @@ function LoopDetailDialog({
                   onClick={() => setEditing(true)}
                 >
                   <Pencil aria-hidden="true" />
-                  编辑
+                  {t('common.edit')}
                 </Button>
               )}
               {item.status !== 'closed' ? (
@@ -1542,7 +1694,7 @@ function LoopDetailDialog({
                   size="lg"
                   onClick={() => onRequestClose(item.id)}
                 >
-                  关闭这个问题
+                  {t('loop.closeAction')}
                 </Button>
               ) : (
                 <Button
@@ -1552,7 +1704,7 @@ function LoopDetailDialog({
                   onClick={() => onRequestReopen(item.id)}
                 >
                   <RotateCcw aria-hidden="true" />
-                  重新打开
+                  {t('loop.reopenAction')}
                 </Button>
               )}
             </DialogFooter>
@@ -1604,32 +1756,34 @@ function CloseDialog({
   onClose: () => void;
   onConfirm: (id: string, decision: string) => Promise<boolean>;
 }) {
+  const { t } = useI18n();
   const [decision, setDecision] = useState(item?.decision ?? '');
   if (!item) return null;
   return (
     <Dialog open={Boolean(item)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" closeLabel={t('common.close')}>
         <DialogHeader>
-          <DialogTitle className="text-xl">关闭这个问题</DialogTitle>
-          <DialogDescription>
-            关闭表示：现有答案已经足够，继续分析暂时不会明显改善结果。
-          </DialogDescription>
+          <DialogTitle className="text-xl">{t('close.title')}</DialogTitle>
+          <DialogDescription>{t('close.description')}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3 py-2">
           <p className="break-words font-medium">{item.title}</p>
-          <Field label="最终结论（可选）" htmlFor="close-decision">
+          <Field
+            label={t('close.finalDecisionOptional')}
+            htmlFor="close-decision"
+          >
             <Textarea
               id="close-decision"
               value={decision}
               onChange={(event) => setDecision(event.target.value)}
-              placeholder="例如：现有方案已经够用，新增收益不足以值得继续投入。"
+              placeholder={t('close.placeholder')}
               rows={5}
             />
           </Field>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" size="lg" onClick={onClose}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button
             type="button"
@@ -1637,7 +1791,7 @@ function CloseDialog({
             disabled={saving}
             onClick={() => void onConfirm(item.id, decision)}
           >
-            关闭并从首页隐藏
+            {t('close.confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1662,6 +1816,7 @@ function ReopenGuard({
     action: ReopenAction,
   ) => Promise<boolean>;
 }) {
+  const { t, formatNumber, validateReopenAnswers } = useI18n();
   const [phase, setPhase] = useState<GuardPhase>(1);
   const [answers, setAnswers] = useState<ReopenAnswers>(emptyReopenAnswers);
   const [validation, setValidation] = useState('');
@@ -1671,13 +1826,13 @@ function ReopenGuard({
   function next() {
     setValidation('');
     if (phase === 1 && !answers.newInformation.trim())
-      return setValidation('请先写下发生了什么实质性变化。');
+      return setValidation(t('reopen.validation.newInformationRequired'));
     if (phase === 2 && !answers.isNewInformation)
-      return setValidation('请选择一个答案。');
+      return setValidation(t('reopen.validation.chooseAnswer'));
     if (phase === 3 && !answers.lossIfClosed)
-      return setValidation('请选择一个答案。');
+      return setValidation(t('reopen.validation.chooseAnswer'));
     if (phase === 4 && !answers.reversibility)
-      return setValidation('请选择一个答案。');
+      return setValidation(t('reopen.validation.chooseAnswer'));
     if (phase === 5) {
       const error = validateReopenAnswers(answers);
       if (error) return setValidation(error);
@@ -1704,26 +1859,29 @@ function ReopenGuard({
   return (
     <Dialog open={Boolean(item)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="guard-dialog" showCloseButton={false}>
-        <DialogTitle className="sr-only">重新打开之前</DialogTitle>
+        <DialogTitle className="sr-only">{t('reopen.title')}</DialogTitle>
         <DialogDescription className="sr-only">
-          回答五个问题，判断是否出现了值得重新评估的新情况。
+          {t('reopen.description')}
         </DialogDescription>
         <header className="guard-header">
           <Button
             type="button"
             variant="ghost"
             size="icon-lg"
-            aria-label="返回"
+            aria-label={t('common.back')}
             onClick={numericStep === 1 ? onClose : back}
           >
             <ArrowLeft aria-hidden="true" />
           </Button>
           <span>
             {numericStep
-              ? `${numericStep} / 5`
+              ? t('count.step', {
+                  step: formatNumber(numericStep),
+                  total: formatNumber(5),
+                })
               : phase === 'cooldown'
-                ? '再等一天'
-                : '建议'}
+                ? t('reopen.waitOneMoreDay')
+                : t('reopen.recommendation')}
           </span>
           <Button
             type="button"
@@ -1731,24 +1889,24 @@ function ReopenGuard({
             size="icon-lg"
             onClick={onClose}
           >
-            退出
+            {t('common.exit')}
           </Button>
         </header>
         <div className="guard-body">
           {phase === 1 && (
             <GuardTextQuestion
-              title="发生了什么实质性变化？"
-              hint="关闭这个问题以后，出现了什么新的信息、事件、限制条件或后果？"
+              title={t('reopen.question1')}
+              hint={t('reopen.question1Hint')}
               value={answers.newInformation}
               onChange={(value) =>
                 setAnswers({ ...answers, newInformation: value })
               }
-              placeholder="例如：政策发生变化，原来的结论已经不再适用。"
+              placeholder={t('reopen.question1Placeholder')}
             />
           )}
           {phase === 2 && (
             <GuardChoiceQuestion
-              title="这真的是新信息吗？"
+              title={t('reopen.question2')}
               name="new-info"
               value={answers.isNewInformation}
               onChange={(value) =>
@@ -1758,20 +1916,20 @@ function ReopenGuard({
                 })
               }
               options={[
-                ['yes', '是，关闭之后才出现'],
-                ['no', '不是，当时已经知道'],
-                ['unsure', '不确定'],
+                ['yes', t('reopen.newInformation.yes')],
+                ['no', t('reopen.newInformation.no')],
+                ['unsure', t('reopen.newInformation.unsure')],
               ]}
               message={
                 answers.isNewInformation === 'no'
-                  ? '你可能不是因为出现了新信息，而是因为不确定感重新出现。'
+                  ? t('reopen.newInformationNoMessage')
                   : undefined
               }
             />
           )}
           {phase === 3 && (
             <GuardChoiceQuestion
-              title="如果继续保持关闭，未来12个月会有什么明显损失吗？"
+              title={t('reopen.question3')}
               name="loss"
               value={answers.lossIfClosed}
               onChange={(value) =>
@@ -1781,20 +1939,20 @@ function ReopenGuard({
                 })
               }
               options={[
-                ['significant', '有，可能造成明显影响'],
-                ['limited', '可能有，但影响有限'],
-                ['none', '基本没有'],
+                ['significant', t('reopen.loss.significant')],
+                ['limited', t('reopen.loss.limited')],
+                ['none', t('reopen.loss.none')],
               ]}
               message={
                 answers.lossIfClosed === 'none'
-                  ? '这个问题可能没有足够理由重新占用你的注意力。'
+                  ? t('reopen.lossNoneMessage')
                   : undefined
               }
             />
           )}
           {phase === 4 && (
             <GuardChoiceQuestion
-              title="原来的决定容易修改吗？"
+              title={t('reopen.question4')}
               name="reversible"
               value={answers.reversibility}
               onChange={(value) =>
@@ -1804,26 +1962,26 @@ function ReopenGuard({
                 })
               }
               options={[
-                ['easy', '很容易修改'],
-                ['costly', '可以修改，但有一定成本'],
-                ['hard', '很难修改或不可逆'],
+                ['easy', t('reopen.reversibility.easy')],
+                ['costly', t('reopen.reversibility.costly')],
+                ['hard', t('reopen.reversibility.hard')],
               ]}
               message={
                 item.impact === 'low' && answers.reversibility === 'easy'
-                  ? '低影响、容易修改的决定，通常不会因为重复分析而明显改善。'
+                  ? t('reopen.easyLowImpactMessage')
                   : undefined
               }
             />
           )}
           {phase === 5 && (
             <GuardTextQuestion
-              title="重新打开以后，你具体需要做什么决定？"
-              hint="写下一个明确的问题，而不是仅仅记录新的兴趣。"
+              title={t('reopen.question5')}
+              hint={t('reopen.question5Hint')}
               value={answers.newDecision}
               onChange={(value) =>
                 setAnswers({ ...answers, newDecision: value })
               }
-              placeholder="例如：决定现在是否申请这张信用卡。"
+              placeholder={t('reopen.question5Placeholder')}
             />
           )}
           {phase === 'result' && (
@@ -1833,19 +1991,19 @@ function ReopenGuard({
               </span>
               <h2>
                 {recommendation === 'keepClosed'
-                  ? '建议继续关闭'
-                  : '可以考虑重新打开'}
+                  ? t('reopen.keepClosedTitle')
+                  : t('reopen.reopenTitle')}
               </h2>
               <p>
                 {recommendation === 'keepClosed'
-                  ? '目前似乎没有出现足以改变原结论的新情况。重新打开这个问题可能不会明显改善结果，但会重新占用你的注意力。'
-                  : '关闭以后似乎出现了新的重要情况，重新评估可能有实际价值。'}
+                  ? t('reopen.keepClosedBody')
+                  : t('reopen.reopenBody')}
               </p>
               <div className="mt-8 grid gap-3">
                 {recommendation === 'keepClosed' ? (
                   <>
                     <Button type="button" size="lg" onClick={onClose}>
-                      继续关闭
+                      {t('reopen.keepClosedAction')}
                     </Button>
                     <Button
                       type="button"
@@ -1854,7 +2012,7 @@ function ReopenGuard({
                       disabled={saving}
                       onClick={reopenAnyway}
                     >
-                      仍然重新打开
+                      {t('reopen.reopenAnywayAction')}
                     </Button>
                   </>
                 ) : (
@@ -1867,7 +2025,7 @@ function ReopenGuard({
                         void onReopen(item.id, answers, 'reopenNow')
                       }
                     >
-                      重新打开
+                      {t('reopen.reopenAction')}
                     </Button>
                     <Button
                       type="button"
@@ -1875,7 +2033,7 @@ function ReopenGuard({
                       size="lg"
                       onClick={onClose}
                     >
-                      继续关闭
+                      {t('reopen.keepClosedAction')}
                     </Button>
                   </>
                 )}
@@ -1887,8 +2045,8 @@ function ReopenGuard({
               <span className="result-mark">
                 <Clock3 aria-hidden="true" />
               </span>
-              <h2>明天再看</h2>
-              <p>如果明天仍然觉得值得重新考虑，再打开也不迟。</p>
+              <h2>{t('reopen.cooldownTitle')}</h2>
+              <p>{t('reopen.cooldownBody')}</p>
               <div className="mt-8 grid gap-3">
                 <Button
                   type="button"
@@ -1896,7 +2054,7 @@ function ReopenGuard({
                   disabled={saving}
                   onClick={() => void onReopen(item.id, answers, 'tomorrow')}
                 >
-                  明天再看
+                  {t('reopen.reviewTomorrowAction')}
                 </Button>
                 <Button
                   type="button"
@@ -1905,7 +2063,7 @@ function ReopenGuard({
                   disabled={saving}
                   onClick={() => void onReopen(item.id, answers, 'reopenNow')}
                 >
-                  现在重新打开
+                  {t('reopen.reopenNowAction')}
                 </Button>
                 <Button
                   type="button"
@@ -1913,7 +2071,7 @@ function ReopenGuard({
                   size="lg"
                   onClick={onClose}
                 >
-                  继续关闭
+                  {t('reopen.keepClosedAction')}
                 </Button>
               </div>
             </div>
@@ -1927,7 +2085,7 @@ function ReopenGuard({
         {numericStep && (
           <footer className="guard-footer">
             <Button type="button" size="lg" onClick={next}>
-              继续
+              {t('common.continue')}
               <ArrowRight aria-hidden="true" />
             </Button>
           </footer>
@@ -2017,6 +2175,7 @@ function DeleteDialog({
   onClose: () => void;
   onConfirm: (id: string) => Promise<void>;
 }) {
+  const { t } = useI18n();
   if (!item) return null;
   return (
     <AlertDialog
@@ -2025,19 +2184,19 @@ function DeleteDialog({
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>删除这个问题？</AlertDialogTitle>
+          <AlertDialogTitle>{t('delete.title')}</AlertDialogTitle>
           <AlertDialogDescription>
-            “{item.title}”及它的关闭和重新打开历史都会被删除。此操作无法撤销。
+            {t('delete.description', { title: item.title })}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={saving}
             onClick={() => void onConfirm(item.id)}
           >
-            删除
+            {t('common.delete')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -1,7 +1,8 @@
-const CACHE_NAME = 'closeloop-shell-v2';
+const CACHE_NAME = 'closeloop-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
+  '/manifest.zh-CN.webmanifest',
   '/favicon.svg',
   '/icon-192.png',
   '/icon-512.png',
@@ -35,7 +36,8 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/'))
+    return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
@@ -55,7 +57,9 @@ self.addEventListener('fetch', (event) => {
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          void caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.put(request, copy));
         }
         return response;
       })
