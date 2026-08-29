@@ -2,7 +2,7 @@
 
 # CloseLoop
 
-**English** · [简体中文](./README.zh-CN.md)
+Documentation / 文档：**English** · [简体中文](./README.zh-CN.md)
 
 ### Capture, decide, close, then let it go.
 

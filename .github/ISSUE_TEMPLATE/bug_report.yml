@@ -1,5 +1,5 @@
-name: Bug report
-description: Report a reproducible problem using fictional data only.
+name: Bug report / 问题报告
+description: Report a reproducible problem using fictional data only. / 仅使用虚构数据报告可复现的问题。
 title: '[Bug] '
 labels: [bug]
 body:
@@ -8,31 +8,33 @@ body:
       value: |
         Thanks for helping improve CloseLoop. Do not include real personal records, credentials, deployment identifiers, or database exports.
 
+        感谢你帮助改进 CloseLoop。请勿提交真实的个人记录、凭据、部署标识或数据库导出文件。
+
   - type: textarea
     id: problem
     attributes:
-      label: What happened?
-      description: Describe the problem with a completely fictional example.
+      label: What happened? / 发生了什么？
+      description: Describe the problem with a completely fictional example. / 请使用完全虚构的示例描述问题。
     validations:
       required: true
 
   - type: textarea
     id: expected
     attributes:
-      label: What did you expect?
+      label: What did you expect? / 你期望发生什么？
     validations:
       required: true
 
   - type: input
     id: environment
     attributes:
-      label: Environment
-      placeholder: Browser, operating system, Node.js version, or deployment target
+      label: Environment / 运行环境
+      placeholder: Browser, OS, Node.js version, or deployment target / 浏览器、系统、Node.js 版本或部署环境
 
   - type: checkboxes
     id: privacy
     attributes:
-      label: Privacy check
+      label: Privacy check / 隐私检查
       options:
-        - label: I removed personal data, credentials, and deployment identifiers.
+        - label: I removed personal data, credentials, and deployment identifiers. / 我已移除个人数据、凭据和部署标识。
           required: true

@@ -2,7 +2,7 @@
 
 # CloseLoop
 
-[English](./README.md) · **简体中文**
+Documentation / 文档：[English](./README.md) · **简体中文**
 
 ### 记录，判断，关闭，然后放心忘记。
 
