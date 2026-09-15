@@ -6,8 +6,8 @@ Documentation / 文档：**English** · [简体中文](./README.zh-CN.md)
 
 ### Capture, decide, close, then let it go.
 
-A restrained, single-user cognitive-management PWA. CloseLoop does not push you to do more;
-it helps unresolved questions reach a clear state so they can stop occupying your attention.
+A single-user PWA for unresolved questions and decisions. Capture a question, decide its current state,
+and preserve the reasoning when you close or reopen it.
 
 ![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-315c49?style=flat-square&logo=nodedotjs&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-315c49?style=flat-square&logo=react&logoColor=white)
@@ -15,9 +15,24 @@ it helps unresolved questions reach a clear state so they can stop occupying you
 ![PWA](https://img.shields.io/badge/PWA-installable-315c49?style=flat-square&logo=pwa&logoColor=white)
 [![CI](https://github.com/BrownieCoder/closeloop/actions/workflows/ci.yml/badge.svg)](https://github.com/BrownieCoder/closeloop/actions/workflows/ci.yml)
 
+[Run locally](#local-development) · [Engineering highlights](#engineering-highlights) · [Privacy boundaries](#privacy-boundaries) · [Tech stack](#tech-stack)
+
 ![CloseLoop social preview](public/og.en.png)
 
 </div>
+
+## Engineering highlights
+
+| Design choice | Why it matters | Explore the implementation |
+|---|---|---|
+| Explicit decision lifecycle | Closing preserves a decision snapshot; reopening records the reason to revisit it. | [Domain model](lib/domain.ts) · [Persistence](db/loops.ts) |
+| Typed API with input validation | Update fields, states, dates, and reopen answers are checked before changing a record. | [Loop API](app/api/loops/route.ts) · [API flow checks](tests/api-flow.mjs) |
+| Separate data and asset caching | D1 holds decision records; the Service Worker skips `/api/` and API responses use `private, no-store`. | [Service Worker](public/sw.js) · [Data model](db/schema.ts) |
+| Device-level language and appearance | English / Chinese interfaces and light / dark / system themes share the same product flow. | [Translations](lib/i18n/) · [Theme tests](tests/theme.test.ts) |
+
+**Stack:** React 19, TypeScript, Cloudflare Workers, D1, and Drizzle ORM. [CI](.github/workflows/ci.yml) runs domain and UI-preference tests, type checking, linting, and the build.
+
+**Status:** Early version for a single-user deployment. Internet-facing hosting requires authentication and access control at the hosting layer; see [Privacy boundaries](#privacy-boundaries).
 
 ## Why CloseLoop
 
